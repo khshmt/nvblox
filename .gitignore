@@ -39,6 +39,7 @@ MODULE.bazel.lock
 
 # IDE stuff
 *.vscode
+*.vs
 *.*~
 TAGS
 

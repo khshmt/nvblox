@@ -91,6 +91,25 @@ struct RawIterator {
                                              const RawIterator& b) {
     return a.ptr_ != b.ptr_;
   };
+  // Explicit ordering operators. Without them, comparisons go through the
+  // implicit conversions above, which is ambiguous on MSVC (e.g. with
+  // thrust::system::operator< for error_code in thrust's merge sort).
+  __host__ __device__ friend bool operator<(const RawIterator& a,
+                                            const RawIterator& b) {
+    return a.ptr_ < b.ptr_;
+  };
+  __host__ __device__ friend bool operator>(const RawIterator& a,
+                                            const RawIterator& b) {
+    return a.ptr_ > b.ptr_;
+  };
+  __host__ __device__ friend bool operator<=(const RawIterator& a,
+                                             const RawIterator& b) {
+    return a.ptr_ <= b.ptr_;
+  };
+  __host__ __device__ friend bool operator>=(const RawIterator& a,
+                                             const RawIterator& b) {
+    return a.ptr_ >= b.ptr_;
+  };
 
  private:
   pointer ptr_;

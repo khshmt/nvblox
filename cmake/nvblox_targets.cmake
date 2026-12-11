@@ -1,4 +1,23 @@
 # -------------------------------------------------------------------
+# CMake < 3.26 does not know how to request C++20 from nvcc when the host
+# compiler is MSVC ("requires the language dialect CUDA20"). nvcc supports it,
+# so provide the flag ourselves.
+# -------------------------------------------------------------------
+if(MSVC
+   AND CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA"
+   AND NOT CMAKE_CUDA20_STANDARD_COMPILE_OPTION)
+  set(CMAKE_CUDA20_STANDARD_COMPILE_OPTION "-std=c++20")
+  set(CMAKE_CUDA20_EXTENSION_COMPILE_OPTION "-std=c++20")
+endif()
+
+# nvblox links CUDA::cudart (the shared runtime). CMake's default for CUDA
+# targets is the static runtime, and MSVC refuses to link both into one binary
+# (LNK2005 on every cuda* symbol). Use the shared runtime everywhere.
+if(MSVC)
+  set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
+endif()
+
+# -------------------------------------------------------------------
 # Function for adding a device compiler optinon.
 # -------------------------------------------------------------------
 function(add_device_compiler_option target_name option)
@@ -44,18 +63,47 @@ function(set_nvblox_compiler_options_internal target_name enable_warnings)
   # target_compile_features(${target_name} PRIVATE cxx_std_17) Enable position
   # independent code
   set_property(TARGET ${target_name} PROPERTY POSITION_INDEPENDENT_CODE ON)
-  # Better output for profiling
-  add_host_compiler_option(${target_name} "-fno-omit-frame-pointer")
-  # Flag to use relative RPATHs. This allows the libraries to find each other
-  # also when they are distributed.
-  set_property(TARGET ${target_name} PROPERTY CMAKE_BUILD_RPATH_USE_ORIGIN on)
 
-  # Use relative RPATHs. This allows the libraries to find each other also when
-  # they are distributed.
-  set_target_properties(${target_name} PROPERTIES BUILD_RPATH_USE_ORIGIN on)
+  if(MSVC)
+    # c++20 compilation for both host (cl.exe) and device (nvcc) code.
+    set_target_properties(
+      ${target_name}
+      PROPERTIES CXX_STANDARD 20
+                 CXX_STANDARD_REQUIRED ON
+                 CUDA_STANDARD 20
+                 CUDA_STANDARD_REQUIRED ON)
+    # _USE_MATH_DEFINES: expose M_PI & co. from <cmath>. NOMINMAX: stop
+    # <windows.h> from defining min/max macros. GLOG_NO_ABBREVIATED_SEVERITIES:
+    # avoid clash between glog's ERROR and the one from <windows.h>.
+    target_compile_definitions(
+      ${target_name} PRIVATE _USE_MATH_DEFINES NOMINMAX
+                             GLOG_NO_ABBREVIATED_SEVERITIES)
+    # Large translation units (templates + CUDA) exceed the default COFF limit.
+    add_host_compiler_option(${target_name} "/bigobj")
+    # Report the real language level in __cplusplus.
+    add_host_compiler_option(${target_name} "/Zc:__cplusplus")
+    # Standard-conforming preprocessor, required by CCCL (thrust/cub).
+    add_host_compiler_option(${target_name} "/Zc:preprocessor")
+    add_host_compiler_option(${target_name} "/EHsc")
+    # nvblox has no __declspec(dllexport) annotations. Export every symbol so
+    # that shared libraries produce an import library on Windows.
+    set_target_properties(${target_name} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS
+                                                    ON)
+  else()
+    # Better output for profiling
+    add_host_compiler_option(${target_name} "-fno-omit-frame-pointer")
+    # Flag to use relative RPATHs. This allows the libraries to find each other
+    # also when they are distributed.
+    set_property(TARGET ${target_name} PROPERTY CMAKE_BUILD_RPATH_USE_ORIGIN
+                                                on)
 
-  # c++17 compilation. We use c++17 features.
-  add_host_compiler_option(${target_name} "-std=gnu++20")
+    # Use relative RPATHs. This allows the libraries to find each other also
+    # when they are distributed.
+    set_target_properties(${target_name} PROPERTIES BUILD_RPATH_USE_ORIGIN on)
+
+    # c++20 compilation.
+    add_host_compiler_option(${target_name} "-std=gnu++20")
+  endif()
 
   # ############################################################################
   # PREPROCESSOR DIRECTIVES
@@ -97,14 +145,20 @@ function(set_nvblox_compiler_options_internal target_name enable_warnings)
   # gcc SANITIZER FLAGS
   # ############################################################################
   if(USE_SANITIZER)
-    add_host_compiler_option(${target_name} "-fsanitize=address")
-    target_link_options(${target_name} PRIVATE "-fsanitize=address")
+    if(MSVC)
+      add_host_compiler_option(${target_name} "/fsanitize=address")
+    else()
+      add_host_compiler_option(${target_name} "-fsanitize=address")
+      target_link_options(${target_name} PRIVATE "-fsanitize=address")
+    endif()
   endif()
 
   # ############################################################################
   # EXTENDED WARNINGS
   # ############################################################################
-  if(enable_warnings)
+  # On MSVC we keep CMake's default warning level (/W3): the gcc-style flags
+  # below are not understood by cl.exe.
+  if(enable_warnings AND NOT MSVC)
     add_host_compiler_option(${target_name} "-Wall")
     add_host_compiler_option(${target_name} "-Wextra")
     add_host_compiler_option(${target_name} "-Wshadow")
@@ -119,24 +173,30 @@ function(set_nvblox_compiler_options_internal target_name enable_warnings)
   # ############################################################################
   string(TOLOWER ${CMAKE_BUILD_TYPE} CMAKE_BUILD_TYPE_LOWER)
   if(CMAKE_BUILD_TYPE_LOWER STREQUAL "debug")
-    add_host_compiler_option(${target_name} "-g")
-    add_host_compiler_option(${target_name} "-O0")
+    if(NOT MSVC)
+      add_host_compiler_option(${target_name} "-g")
+      add_host_compiler_option(${target_name} "-O0")
+    endif()
 
     add_device_compiler_option(${target_name} "--debug")
     add_device_compiler_option(${target_name} "--device-debug")
     add_device_compiler_option(${target_name} "-O0")
 
   elseif(CMAKE_BUILD_TYPE_LOWER STREQUAL "relwithdebinfo")
-    add_host_compiler_option(${target_name} "-g")
-    add_host_compiler_option(${target_name} "-O2")
+    if(NOT MSVC)
+      add_host_compiler_option(${target_name} "-g")
+      add_host_compiler_option(${target_name} "-O2")
+    endif()
 
     add_device_compiler_option(${target_name} "--debug")
     add_device_compiler_option(${target_name} "--generate-line-info")
     add_device_compiler_option(${target_name} "-O2")
 
   elseif(CMAKE_BUILD_TYPE_LOWER STREQUAL "release")
-    add_host_compiler_option(${target_name} "-O3")
-    add_host_compiler_option(${target_name} "-DNDEBUG")
+    if(NOT MSVC)
+      add_host_compiler_option(${target_name} "-O3")
+      add_host_compiler_option(${target_name} "-DNDEBUG")
+    endif()
 
     add_device_compiler_option(${target_name} "-DNDEBUG")
     add_device_compiler_option(${target_name} "-O3")

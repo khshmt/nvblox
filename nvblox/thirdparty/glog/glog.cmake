@@ -5,6 +5,15 @@ else()
   # something to do with unwind library not found.
   set(PC_FROM_UCONTEXT false)
 
+  # glog 0.5.0 detects snprintf with check_symbol_exists(snprintf cstdio), which
+  # runs the C compiler on a C++ header and thus always fails on MSVC. glog then
+  # defines its own snprintf, which clashes with the one from the UCRT.
+  if(MSVC)
+    set(HAVE_SNPRINTF
+        1
+        CACHE INTERNAL "snprintf is provided by the UCRT")
+  endif()
+
   # Make sure we're building a static lib
   option(BUILD_SHARED_LIBS "" OFF)
 

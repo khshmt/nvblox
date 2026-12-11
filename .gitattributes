@@ -5,3 +5,8 @@ nvblox_torch/nvblox_torch/tests/data/**/*.png filter=lfs diff=lfs merge=lfs -tex
 
 # Sphinx-built site images: NOT LFS, but protect from line ending issues
 docs/_images/*.gif -filter -diff -merge binary
+
+# Patches applied with `git apply` must keep LF endings (core.autocrlf=true breaks them on Windows)
+*.patch text eol=lf
+*.sh text eol=lf
+*.bash text eol=lf

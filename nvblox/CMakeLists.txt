@@ -46,25 +46,42 @@ include_directories(SYSTEM ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
 # have just a single object, however this caused run-time errors. We compile the
 # first *without* the separable code flag, and the second with. This is the only
 # way I've managed to get things working so far.
-add_nvblox_static_library(
-  nvblox_gpu_hash
-  SOURCE_FILES
-  src/core/error_check.cu
-  src/utils/timing.cpp
-  src/utils/nvtx_ranges.cpp
-  src/gpu_hash/tsdf_layer_specialization.cu
-  src/gpu_hash/feature_layer_specialization.cu
-  src/gpu_hash/freespace_layer_specialization.cu
-  src/gpu_hash/esdf_layer_specialization.cu
-  src/gpu_hash/color_layer_specialization.cu
-  src/gpu_hash/occupancy_layer_specialization.cu
-  src/gpu_hash/mesh_layer_specialization.cu
-  LINK_LIBRARIES_PUBLIC
-  nvblox_eigen
-  LINK_LIBRARIES_PRIVATE
-  nvblox_stdgpu
-  glog::glog
-  gflags)
+set(NVBLOX_GPU_HASH_SPECIALIZATION_SOURCES
+    src/gpu_hash/tsdf_layer_specialization.cu
+    src/gpu_hash/feature_layer_specialization.cu
+    src/gpu_hash/freespace_layer_specialization.cu
+    src/gpu_hash/esdf_layer_specialization.cu
+    src/gpu_hash/color_layer_specialization.cu
+    src/gpu_hash/occupancy_layer_specialization.cu
+    src/gpu_hash/mesh_layer_specialization.cu)
+
+if(MSVC)
+  # On Windows a DLL only exports symbols from its own object files
+  # (WINDOWS_EXPORT_ALL_SYMBOLS), not from static libraries linked into it, so
+  # the GPULayerView specializations would be invisible to users of nvblox_lib.
+  # Compile them directly into nvblox_lib instead and make nvblox_gpu_hash an
+  # alias for it, so that targets linking nvblox_gpu_hash keep working.
+  set(NVBLOX_LIB_EXTRA_SOURCES ${NVBLOX_GPU_HASH_SPECIALIZATION_SOURCES})
+  set(NVBLOX_LIB_GPU_HASH_LINK "")
+  add_library(nvblox_gpu_hash INTERFACE)
+  target_link_libraries(nvblox_gpu_hash INTERFACE nvblox_lib)
+else()
+  add_nvblox_static_library(
+    nvblox_gpu_hash
+    SOURCE_FILES
+    src/core/error_check.cu
+    src/utils/timing.cpp
+    src/utils/nvtx_ranges.cpp
+    ${NVBLOX_GPU_HASH_SPECIALIZATION_SOURCES}
+    LINK_LIBRARIES_PUBLIC
+    nvblox_eigen
+    LINK_LIBRARIES_PRIVATE
+    nvblox_stdgpu
+    glog::glog
+    gflags)
+  set(NVBLOX_LIB_EXTRA_SOURCES "")
+  set(NVBLOX_LIB_GPU_HASH_LINK nvblox_gpu_hash)
+endif()
 
 add_nvblox_shared_library(
   nvblox_lib
@@ -141,6 +158,7 @@ add_nvblox_shared_library(
   src/semantics/mask_from_detections.cu
   src/projective_texturing/texture_atlas.cu
   src/projective_texturing/projective_texture_mapper.cu
+  ${NVBLOX_LIB_EXTRA_SOURCES}
   LINK_LIBRARIES_PUBLIC
   glog::glog
   gflags
@@ -148,7 +166,7 @@ add_nvblox_shared_library(
   CUDA::cudart
   LINK_LIBRARIES_PRIVATE
   nvblox_stdgpu
-  nvblox_gpu_hash
+  ${NVBLOX_LIB_GPU_HASH_LINK}
   sqlite3
   CUDA::nppc
   CUDA::nppial
